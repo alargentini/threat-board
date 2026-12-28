@@ -264,3 +264,18 @@ select{appearance:none;background:var(--panel) url("data:image/svg+xml,%3Csvg xm
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001ms!important;transition-duration:.001ms!important}
 }
+
+/* ---------- resilience: hidden panels never intercept taps ---------- */
+.drawer[hidden],.scrim[hidden],.toast[hidden],.boot-fallback[hidden]{display:none!important}
+.boot-fallback{position:fixed;inset-inline:12px;bottom:12px;z-index:95;display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  background:#2a1620;border:1px solid rgba(251,113,133,.5);color:var(--text);border-radius:14px;padding:12px 14px;
+  font-size:13px;line-height:1.5;box-shadow:var(--shadow)}
+.boot-fallback strong{color:var(--rose)}
+.boot-fallback .btn{margin-inline-start:auto}
+
+/* ---------- touch feedback ---------- */
+.btn:active,.icon-btn:active,.row:active{transform:translateY(1px)}
+.row:active{background:var(--panel-2)}
+.lookup input.is-nudge{animation:nudge .5s ease}
+@keyframes nudge{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+#table{scroll-margin-top:76px}

@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
-<link rel="stylesheet" href="assets/styles.css?v=20261228e">
+<link rel="stylesheet" href="assets/styles.css?v=20261228f">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -236,8 +236,21 @@
   </div>
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="assets/app.js?v=20261228e" type="module"></script>
+<noscript>
+  <div class="boot-fallback">
+    <strong>الصفحة محتاجة JavaScript.</strong>
+    <span>فعّل JavaScript في المتصفح، أو افتح اللينك في Chrome.</span>
+  </div>
+</noscript>
+<div class="boot-fallback" id="bootFallback" hidden role="alert">
+  <strong>الصفحة مش اشتغلت صح.</strong>
+  <span>جرّب تحديث الصفحة، ولو المشكلة كمّلت افتح اللينك في Chrome.</span>
+  <a class="btn ghost" href="./">إعادة تحميل</a>
+</div>
+
+<script src="assets/boot-check.js?v=20261228f"></script>
+<script src="assets/app.js?v=20261228f" type="module"></script>
 </body>
 </html>

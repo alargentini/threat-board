@@ -15,7 +15,9 @@ const state = {
   epss: new Map(),
   filters: { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', newOnly: false },
   openCve: null,
-  loading: false
+  loading: false,
+  stats: null,
+  fullLoaded: false
 };
 
 const I18N = {
@@ -30,6 +32,9 @@ const I18N = {
     lookupLabel: 'ابحث عن ثغرة',
     lookupPlaceholder: 'CVE-2026-12345 أو Cisco',
     lookupBtn: 'افحص الثغرة',
+    lookupEmpty: 'اكتب رقم CVE أو اسم بائع الأول.',
+    lookupLoading: 'الكتالوج لسه بيحمّل، جرّب تاني بعد ثانية.',
+    resultsShort: 'نتيجة',
     chartTimeline: 'إضافات الكتالوج شهريًا',
     chartTimelineSub: 'آخر 24 شهرًا',
     chartVendors: 'أكثر البائعين تأثرًا',
@@ -133,6 +138,9 @@ const I18N = {
     lookupLabel: 'Look up a vulnerability',
     lookupPlaceholder: 'CVE-2026-12345 or Cisco',
     lookupBtn: 'Inspect',
+    lookupEmpty: 'Type a CVE ID or a vendor name first.',
+    lookupLoading: 'The catalog is still loading - try again in a second.',
+    resultsShort: 'results',
     chartTimeline: 'Catalog additions by month',
     chartTimelineSub: 'Last 24 months',
     chartVendors: 'Most affected vendors',
@@ -257,11 +265,40 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 /* ---------------- data ---------------- */
 
-async function loadCatalog() {
+const on = (sel, ev, fn, opts) => {
+  const el = typeof sel === 'string' ? $(sel) : sel;
+  if (!el) {
+    console.warn('[threat-board] missing element:', sel, ev);
+    return null;
+  }
+  el.addEventListener(ev, fn, opts);
+  return el;
+};
+
+function mapItems(list) {
+  return (list || []).map((v) => ({
+    ...v,
+    ts: Date.parse(v.added + 'T00:00:00Z'),
+    overdue: v.due ? v.due < todayISO : false,
+    daysLeft: v.due ? daysBetween(todayISO, v.due) : null
+  }));
+}
+
+function paint() {
+  buildFilterOptions();
+  applyFilters();
+  renderKpis();
+  renderCharts();
+  renderList();
+  setLiveState();
+}
+
+// First paint: one small response (24 rows + the summary the KPIs and charts need).
+async function loadBrief() {
   state.loading = true;
   renderSkeleton();
   try {
-    const res = await fetch('/api/kev', { headers: { accept: 'application/json' } });
+    const res = await fetch('/api/kev?mode=brief&limit=24', { headers: { accept: 'application/json' } });
     if (!res.ok) throw new Error('kev ' + res.status);
     const data = await res.json();
     state.catalog = {
@@ -270,24 +307,36 @@ async function loadCatalog() {
       fetchedAt: data.fetchedAt,
       count: data.count
     };
-    state.items = (data.items || []).map((v) => ({
-      ...v,
-      ts: Date.parse(v.added + 'T00:00:00Z'),
-      overdue: v.due < todayISO,
-      daysLeft: v.due ? daysBetween(todayISO, v.due) : null
-    }));
-    buildFilterOptions();
-    applyFilters();
-    renderKpis();
-    renderCharts();
-    renderList();
-    setLiveState();
+    state.stats = data.stats || null;
+    state.items = mapItems(data.items);
+    paint();
   } catch (err) {
     console.error(err);
     showError();
+    throw err;
   } finally {
     state.loading = false;
     $('#board').setAttribute('aria-busy', 'false');
+  }
+}
+
+// Background: the full catalog, so search and filters cover every item.
+async function loadCatalog() {
+  try {
+    const res = await fetch('/api/kev', { headers: { accept: 'application/json' } });
+    if (!res.ok) throw new Error('kev ' + res.status);
+    const data = await res.json();
+    const keepPage = state.page;
+    state.stats = null;
+    state.items = mapItems(data.items);
+    state.fullLoaded = true;
+    paint();
+    state.page = keepPage;
+    renderList();
+  } catch (err) {
+    console.error(err);
+    if (!state.items.length) showError();
+    else toast(t('errorTitle'));
   }
 }
 
@@ -305,26 +354,50 @@ function setLiveState() {
 
 /* ---------------- KPIs ---------------- */
 
-function renderKpis() {
-  const items = state.items;
-  const total = items.length;
-  const last30 = items.filter((v) => daysBetween(v.added, todayISO) <= 30).length;
-  const ransom = items.filter((v) => v.ransom).length;
-  const last7 = items.filter((v) => daysBetween(v.added, todayISO) <= 7).length;
-  const vendors = new Set(items.map((v) => v.vendor)).size;
+function statsFromItems(items) {
+  const monthly = monthlyCounts(items, 24);
+  const vendorCounts = new Map();
+  const cweCounts = new Map();
+  let last30 = 0;
+  let last7 = 0;
+  let ransom = 0;
+  items.forEach((v) => {
+    const age = daysBetween(v.added, todayISO);
+    if (age <= 30) last30++;
+    if (age <= 7) last7++;
+    if (v.ransom) ransom++;
+    vendorCounts.set(v.vendor, (vendorCounts.get(v.vendor) || 0) + 1);
+    (v.cwes || []).forEach((c) => cweCounts.set(c, (cweCounts.get(c) || 0) + 1));
+  });
+  const top = (map, n) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+  return {
+    total: items.length,
+    last30,
+    last7,
+    ransom,
+    vendors: vendorCounts.size,
+    monthly24: monthly,
+    topVendors: top(vendorCounts, 8),
+    cweTop: top(cweCounts, 8)
+  };
+}
 
-  const months = monthlyCounts(items, 12).map((m) => m.count);
+const currentStats = () => state.stats || statsFromItems(state.items);
+
+function renderKpis() {
+  const s = currentStats();
+  const months = s.monthly24.slice(-12).map((m) => m.count);
   const max = Math.max(1, ...months);
   const spark = (values, color) => `<span class="kpi-spark" aria-hidden="true">${values
     .map((v) => `<i style="height:${Math.max(6, Math.round((v / max) * 100))}%;background:${color}"></i>`)
     .join('')}</span>`;
 
   const cards = [
-    { label: t('kpiTotal'), value: fmtNum(total), sub: t('kpiTotalSub'), accent: 'var(--cyan)', spark: spark(months, 'var(--cyan)') },
-    { label: t('kpiNew30'), value: fmtNum(last30), sub: t('kpiNew30Sub'), accent: 'var(--violet)', spark: spark(months, 'var(--violet)') },
-    { label: t('kpiRansom'), value: fmtNum(ransom), sub: t('kpiRansomSub'), accent: 'var(--rose)', spark: spark(months.map((v, i) => (i % 2 ? v : v * 0.6)), 'var(--rose)') },
-    { label: t('kpiNew7'), value: fmtNum(last7), sub: t('kpiNew7Sub'), accent: 'var(--amber)', spark: spark(months.map((v, i) => (i % 2 ? v * 0.35 : v)), 'var(--amber)') },
-    { label: t('kpiVendors'), value: fmtNum(vendors), sub: t('kpiVendorsSub'), accent: 'var(--emerald)', spark: spark(months.map((v, i) => (i % 3 ? v * 0.4 : v)), 'var(--emerald)') }
+    { label: t('kpiTotal'), value: fmtNum(s.total), sub: t('kpiTotalSub'), accent: 'var(--cyan)', spark: spark(months, 'var(--cyan)') },
+    { label: t('kpiNew30'), value: fmtNum(s.last30), sub: t('kpiNew30Sub'), accent: 'var(--violet)', spark: spark(months, 'var(--violet)') },
+    { label: t('kpiRansom'), value: fmtNum(s.ransom), sub: t('kpiRansomSub'), accent: 'var(--rose)', spark: spark(months.map((v, i) => (i % 2 ? v : v * 0.6)), 'var(--rose)') },
+    { label: t('kpiNew7'), value: fmtNum(s.last7), sub: t('kpiNew7Sub'), accent: 'var(--amber)', spark: spark(months.map((v, i) => (i % 2 ? v * 0.35 : v)), 'var(--amber)') },
+    { label: t('kpiVendors'), value: fmtNum(s.vendors), sub: t('kpiVendorsSub'), accent: 'var(--emerald)', spark: spark(months.map((v, i) => (i % 3 ? v * 0.4 : v)), 'var(--emerald)') }
   ];
 
   $('#kpis').innerHTML = cards.map((c) => `
@@ -365,15 +438,14 @@ function monthlyCounts(items, months) {
 }
 
 function renderCharts() {
-  const items = state.items;
-  renderTimeline(items);
-  renderVendors(items);
-  renderRansom(items);
-  renderCwe(items);
+  const s = currentStats();
+  renderTimeline(s.monthly24);
+  renderVendors(s.topVendors);
+  renderRansom(s.ransom, s.total);
+  renderCwe(s.cweTop);
 }
 
-function renderTimeline(items) {
-  const months = monthlyCounts(items, 24);
+function renderTimeline(months) {
   const W = 640, H = 200, L = 30, R = 8, T = 14, B = 30;
   const iw = W - L - R, ih = H - T - B;
   const max = Math.max(1, ...months.map((m) => m.count));
@@ -400,10 +472,7 @@ function renderTimeline(items) {
     ${grid}${bars}</svg>`;
 }
 
-function renderVendors(items) {
-  const counts = new Map();
-  items.forEach((v) => counts.set(v.vendor, (counts.get(v.vendor) || 0) + 1));
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+function renderVendors(top) {
   const W = 360, rowH = 26, T = 4, L = 118, R = 34;
   const H = T + top.length * rowH + 6;
   const max = Math.max(1, ...top.map((x) => x[1]));
@@ -421,9 +490,8 @@ function renderVendors(items) {
     </linearGradient></defs>${rows}</svg>`;
 }
 
-function renderRansom(items) {
-  const known = items.filter((v) => v.ransom).length;
-  const total = items.length || 1;
+function renderRansom(known, totalIn) {
+  const total = totalIn || 1;
   const pct = Math.round((known / total) * 100);
   const R = 54, C = 2 * Math.PI * R;
   const dash = (pct / 100) * C;
@@ -434,18 +502,15 @@ function renderRansom(items) {
     <defs><linearGradient id="rGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#fb7185"/><stop offset="1" stop-color="#fbbf24"/></linearGradient></defs>
     <text x="75" y="72" text-anchor="middle" style="font-size:22px;font-weight:700;fill:#e9eff8">${pct}%</text>
-    <text x="75" y="90" text-anchor="middle" style="font-size:9px;fill:#93a3b8">${known} / ${items.length}</text>
+    <text x="75" y="90" text-anchor="middle" style="font-size:9px;fill:#93a3b8">${known} / ${totalIn}</text>
   </svg>
   <div class="legend">
     <span><i style="background:var(--rose)"></i>${esc(t('ransomKnown'))} · ${fmtNum(known)}</span>
-    <span><i style="background:rgba(148,163,184,.35)"></i>${esc(t('unknown'))} · ${fmtNum(items.length - known)}</span>
+    <span><i style="background:rgba(148,163,184,.35)"></i>${esc(t('unknown'))} · ${fmtNum(totalIn - known)}</span>
   </div>`;
 }
 
-function renderCwe(items) {
-  const counts = new Map();
-  items.forEach((v) => (v.cwes || []).forEach((c) => counts.set(c, (counts.get(c) || 0) + 1)));
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+function renderCwe(top) {
   const W = 420, rowH = 26, T = 4, L = 86, R = 40;
   const H = T + top.length * rowH + 6;
   const max = Math.max(1, ...top.map((x) => x[1]));
@@ -470,12 +535,18 @@ function buildFilterOptions() {
   state.items.forEach((v) => vendorCounts.set(v.vendor, (vendorCounts.get(v.vendor) || 0) + 1));
   const vendors = [...vendorCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map((x) => x[0]);
 
-  $('#yearSelect').innerHTML = `<option value="">${esc(state.lang === 'ar' ? 'كل السنوات' : 'All years')}</option>` +
-    years.map((y) => `<option value="${y}">${y}</option>`).join('');
-  $('#vendorSelect').innerHTML = `<option value="">${esc(state.lang === 'ar' ? 'كل البائعين' : 'All vendors')}</option>` +
-    vendors.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
-  $('#yearSelect').value = state.filters.year;
-  $('#vendorSelect').value = state.filters.vendor;
+  const yearSel = $('#yearSelect');
+  const vendorSel = $('#vendorSelect');
+  if (yearSel) {
+    yearSel.innerHTML = `<option value="">${esc(state.lang === 'ar' ? 'كل السنوات' : 'All years')}</option>` +
+      years.map((y) => `<option value="${y}">${y}</option>`).join('');
+    yearSel.value = state.filters.year;
+  }
+  if (vendorSel) {
+    vendorSel.innerHTML = `<option value="">${esc(state.lang === 'ar' ? 'كل البائعين' : 'All vendors')}</option>` +
+      vendors.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    vendorSel.value = state.filters.vendor;
+  }
 }
 
 function applyFilters() {
@@ -578,23 +649,53 @@ async function hydrateEpss(cves) {
 /* ---------------- drawer ---------------- */
 
 function openDrawer(cve, push = true) {
-  const item = state.items.find((v) => v.cve.toUpperCase() === String(cve).toUpperCase());
-  state.openCve = cve.toUpperCase();
+  const id = String(cve).toUpperCase();
+  const item = state.items.find((v) => v.cve.toUpperCase() === id);
+  state.openCve = id;
   const drawer = $('#drawer');
   const scrim = $('#scrim');
+  if (!drawer || !scrim) return;
   drawer.hidden = false;
   scrim.hidden = false;
   requestAnimationFrame(() => drawer.classList.add('open'));
   document.body.style.overflow = 'hidden';
-  $('#drawerCve').textContent = state.openCve;
-  $('#drawerTitle').textContent = item ? item.name : state.openCve;
-  $('#drawerBody').innerHTML = item ? drawerBody(item) : `
-    <div class="dsec"><div class="notice">${esc(t('notInKev'))} ${esc(t('notInKevBody'))}</div></div>
-    <div class="dsec" id="nvdSection"><span class="loading"><span class="spinner"></span>${esc(t('loading'))}</span></div>`;
-  if (push) history.replaceState(null, '', '#/cve/' + state.openCve);
-  hydrateEpss([state.openCve]);
-  loadNvd(state.openCve);
+  $('#drawerCve').textContent = id;
+  if (push) history.replaceState(null, '', '#/cve/' + id);
   $('#closeDrawer').focus({ preventScroll: true });
+
+  if (item) {
+    $('#drawerTitle').textContent = item.name;
+    $('#drawerBody').innerHTML = drawerBody(item);
+    hydrateEpss([id]);
+    loadNvd(id);
+    return;
+  }
+
+  // Not in the first page yet: ask the edge for this one record instead of waiting for the whole catalog.
+  $('#drawerTitle').textContent = id;
+  $('#drawerBody').innerHTML = `<div class="dsec"><span class="loading"><span class="spinner"></span>${esc(t('loading'))}</span></div>`;
+  fetch('/api/kev?cve=' + encodeURIComponent(id), { headers: { accept: 'application/json' } })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (state.openCve !== id) return;
+      const found = data && data.item ? mapItems([data.item])[0] : null;
+      if (!found) {
+        $('#drawerBody').innerHTML = `
+    <div class="dsec"><div class="notice">${esc(t('notInKev'))} ${esc(t('notInKevBody'))}</div></div>
+    <div class="dsec" id="nvdSection"><h3>${esc(t('cvssLabel'))}</h3>
+      <div id="nvdBox"><span class="loading"><span class="spinner"></span>${esc(t('loading'))}</span></div></div>`;
+        loadNvd(id);
+        return;
+      }
+      $('#drawerTitle').textContent = found.name;
+      $('#drawerBody').innerHTML = drawerBody(found);
+      hydrateEpss([id]).then(() => renderEpssBox(id));
+      loadNvd(id);
+    })
+    .catch(() => {
+      if (state.openCve !== id) return;
+      $('#drawerBody').innerHTML = `<div class="dsec"><div class="notice">${esc(t('errorTitle'))}</div></div>`;
+    });
 }
 
 function drawerBody(v) {
@@ -694,14 +795,29 @@ function renderEpssBox(cve) {
 
 function runLookup(raw) {
   const value = String(raw || '').trim();
-  if (!value) return;
+  const input = $('#cveInput');
+  if (!value) {
+    toast(t('lookupEmpty'));
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.classList.add('is-nudge');
+      setTimeout(() => input.classList.remove('is-nudge'), 700);
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    return;
+  }
+  if (!state.items.length) {
+    toast(state.loading ? t('lookupLoading') : t('errorTitle'));
+    return;
+  }
   if (/^cve-\d{4}-\d{4,}$/i.test(value)) {
     openDrawer(value.toUpperCase());
     return;
   }
   state.filters.q = value;
-  $('#searchInput').value = value;
+  if ($('#searchInput')) $('#searchInput').value = value;
   applyFilters();
+  toast(`${fmtNum(state.view.length)} ${t('resultsShort')}`);
   $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -740,13 +856,18 @@ function applyI18n() {
   document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
-  $('#langBtn').textContent = state.lang === 'ar' ? 'EN' : 'ع';
-  $('#langBtn').setAttribute('aria-label', state.lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية');
+  const langBtn = $('#langBtn');
+  if (langBtn) {
+    langBtn.textContent = state.lang === 'ar' ? 'EN' : 'ع';
+    langBtn.setAttribute('aria-label', state.lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية');
+  }
   buildFilterOptions();
-  $('#ransomSelect').value = state.filters.ransom;
-  $('#sortSelect').value = state.filters.sort;
-  $('#overdueToggle').checked = state.filters.newOnly;
-  $('#searchInput').value = state.filters.q;
+  const setVal = (sel, val) => { const el = $(sel); if (el) el.value = val; };
+  setVal('#ransomSelect', state.filters.ransom);
+  setVal('#sortSelect', state.filters.sort);
+  setVal('#searchInput', state.filters.q);
+  const cb = $('#overdueToggle');
+  if (cb) cb.checked = state.filters.newOnly;
 }
 
 function toggleLang() {
@@ -758,7 +879,7 @@ function toggleLang() {
     renderList();
     setLiveState();
   }
-  if (state.openCve) {
+  if (state.openCve && $('#drawerBody')) {
     const item = state.items.find((v) => v.cve === state.openCve);
     $('#drawerTitle').textContent = item ? item.name : state.openCve;
     if (item) {
@@ -779,18 +900,27 @@ function bindEmptyReset() {
 
 function resetFilters() {
   state.filters = { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', newOnly: false };
-  $('#searchInput').value = '';
-  $('#ransomSelect').value = '';
-  $('#yearSelect').value = '';
-  $('#vendorSelect').value = '';
-  $('#sortSelect').value = 'added-desc';
-  $('#overdueToggle').checked = false;
+  const set = (sel, val) => { const el = $(sel); if (el) el.value = val; };
+  set('#searchInput', '');
+  set('#ransomSelect', '');
+  set('#yearSelect', '');
+  set('#vendorSelect', '');
+  set('#sortSelect', 'added-desc');
+  const cb = $('#overdueToggle');
+  if (cb) cb.checked = false;
   applyFilters();
+}
+
+function nudgeResults() {
+  const table = $('#table');
+  if (!table) return;
+  const r = table.getBoundingClientRect();
+  if (r.top > innerHeight - 80 || r.bottom < 80) table.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function wire() {
   let debounce;
-  $('#searchInput').addEventListener('input', (e) => {
+  on('#searchInput', 'input', (e) => {
     clearTimeout(debounce);
     const val = e.target.value;
     debounce = setTimeout(() => {
@@ -799,32 +929,44 @@ function wire() {
       applyFilters();
     }, 160);
   });
-  $('#ransomSelect').addEventListener('change', (e) => { state.filters.ransom = e.target.value; applyFilters(); });
-  $('#yearSelect').addEventListener('change', (e) => { state.filters.year = e.target.value; applyFilters(); });
-  $('#vendorSelect').addEventListener('change', (e) => { state.filters.vendor = e.target.value; applyFilters(); });
-  $('#sortSelect').addEventListener('change', (e) => { state.filters.sort = e.target.value; applyFilters(); });
-  $('#overdueToggle').addEventListener('change', (e) => { state.filters.newOnly = e.target.checked; applyFilters(); });
-  $('#resetBtn').addEventListener('click', resetFilters);
+  on('#ransomSelect', 'change', (e) => { state.filters.ransom = e.target.value; applyFilters(); nudgeResults(); });
+  on('#yearSelect', 'change', (e) => { state.filters.year = e.target.value; applyFilters(); nudgeResults(); });
+  on('#vendorSelect', 'change', (e) => { state.filters.vendor = e.target.value; applyFilters(); nudgeResults(); });
+  on('#sortSelect', 'change', (e) => { state.filters.sort = e.target.value; applyFilters(); nudgeResults(); });
+  on('#overdueToggle', 'change', (e) => { state.filters.newOnly = e.target.checked; applyFilters(); nudgeResults(); });
+  on('#resetBtn', 'click', () => { resetFilters(); nudgeResults(); });
   bindEmptyReset();
-  $('#moreBtn').addEventListener('click', () => { state.page++; renderList(); });
-  $('#rows').addEventListener('click', (e) => {
+  on('#moreBtn', 'click', () => { state.page++; renderList(); });
+  on('#rows', 'click', (e) => {
     const row = e.target.closest('.row');
     if (row) openDrawer(row.dataset.cve);
   });
-  $('#closeDrawer').addEventListener('click', closeDrawer);
-  $('#scrim').addEventListener('click', closeDrawer);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.openCve) closeDrawer(); });
-  $('#cveForm').addEventListener('submit', (e) => { e.preventDefault(); runLookup($('#cveInput').value); });
-  $('#langBtn').addEventListener('click', toggleLang);
+  on('#closeDrawer', 'click', closeDrawer);
+  on('#scrim', 'click', closeDrawer);
+  on(document, 'keydown', (e) => { if (e.key === 'Escape' && state.openCve) closeDrawer(); });
+  on('#cveForm', 'submit', (e) => {
+    e.preventDefault();
+    const input = $('#cveInput');
+    runLookup(input ? input.value : '');
+  });
+  on('#langBtn', 'click', toggleLang);
 }
 
 function boot() {
   const hash = location.hash.match(/^#\/cve\/(CVE-\d{4}-\d{4,})$/i);
-  wire();
-  applyI18n();
-  loadCatalog().then(() => {
-    if (hash) openDrawer(hash[1].toUpperCase(), false);
-  });
+  try {
+    wire();
+    applyI18n();
+  } catch (err) {
+    console.error('[threat-board] init failed', err);
+  }
+  if (window.__tbBooted) window.__tbBooted();
+  loadBrief()
+    .then(() => {
+      if (hash) openDrawer(hash[1].toUpperCase(), false);
+    })
+    .then(() => loadCatalog())
+    .catch((err) => console.error('[threat-board] boot failed', err));
 }
 
 boot();
