@@ -28,7 +28,7 @@ const I18N = {
     heroTitle: 'كل ثغرة مُستغَلّة فعليًا في العالم، في لوحة واحدة.',
     heroLede: 'بيانات مباشرة من كتالوج CISA للثغرات المعروفة الاستغلال، مُثراة بدرجات EPSS لاحتمال الاستغلال وتفاصيل CVSS من NVD. ابحث، فلتر، وافهم المخاطر في ثوانٍ.',
     lookupLabel: 'ابحث عن ثغرة',
-    lookupPlaceholder: 'CVE-2026-12345 أو Cisco / Fortinet / Ivanti…',
+    lookupPlaceholder: 'CVE-2026-12345 أو Cisco…',
     lookupBtn: 'افحص الثغرة',
     chartTimeline: 'إضافات الكتالوج شهريًا',
     chartTimelineSub: 'آخر 24 شهرًا',
@@ -131,7 +131,7 @@ const I18N = {
     heroTitle: 'Every actively exploited vulnerability, on one board.',
     heroLede: 'Live data from CISA\u2019s Known Exploited Vulnerabilities catalog, enriched with FIRST EPSS exploit-likelihood scores and NIST NVD CVSS detail. Search, filter, and understand the risk in seconds.',
     lookupLabel: 'Look up a vulnerability',
-    lookupPlaceholder: 'CVE-2026-12345 or Cisco / Fortinet / Ivanti…',
+    lookupPlaceholder: 'CVE-2026-12345 or Cisco…',
     lookupBtn: 'Inspect',
     chartTimeline: 'Catalog additions by month',
     chartTimelineSub: 'Last 24 months',
@@ -683,7 +683,7 @@ function renderEpssBox(cve) {
   const rank = (s.percentile * 100).toFixed(0);
   box.innerHTML = `
     <div class="dgrid">
-      <div class="dcell"><span>${esc(t('epssLabel'))}</span><strong>${pct}%</strong></div>
+      <div class="dcell"><span>${esc(t('score'))}</span><strong>${pct}%</strong></div>
       <div class="dcell"><span>Percentile</span><strong>p${rank}</strong></div>
     </div>
     <div class="meter"><i style="width:${Math.max(2, Math.min(100, s.epss * 100))}%"></i></div>

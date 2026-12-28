@@ -208,7 +208,7 @@ select{appearance:none;background:var(--panel) url("data:image/svg+xml,%3Csvg xm
 .drawer-body{padding:16px 18px 28px;overflow-y:auto;flex:1;font-size:14px}
 .dsec{margin-bottom:18px}
 .dsec h3{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--dim);font-family:var(--font-mono);margin-bottom:7px}
-.dsec p{color:var(--text);font-size:13.8px;line-height:1.75}
+.dsec p{color:var(--text);font-size:13.8px;line-height:1.75;unicode-bidi:plaintext;text-align:start}
 .dgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .dcell{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.02)}
 .dcell span{display:block;font-size:11px;color:var(--dim);margin-bottom:3px}
