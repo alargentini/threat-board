@@ -13,7 +13,7 @@ const state = {
   page: 1,
   perPage: 24,
   epss: new Map(),
-  filters: { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', overdue: false },
+  filters: { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', newOnly: false },
   openCve: null,
   loading: false
 };
@@ -47,7 +47,7 @@ const I18N = {
     sortDueAsc: 'أقرب موعد استحقاق',
     sortEpssDesc: 'أعلى احتمال استغلال',
     sortVendor: 'اسم البائع',
-    filterOverdue: 'المتأخرة فقط',
+    filterNew: 'الجديدة فقط (30 يوم)',
     reset: 'مسح',
     resultSuffix: 'نتيجة من كتالوج CISA KEV',
     thCve: 'CVE',
@@ -74,8 +74,9 @@ const I18N = {
     kpiNew30Sub: 'وتيرة الإضافات الحالية',
     kpiRansom: 'مرتبطة ببرامج فدية',
     kpiRansomSub: 'استغلال مؤكد في حملات فدية',
-    kpiOverdue: 'تجاوزت موعد التصحيح',
-    kpiOverdueSub: 'متأخرة عن تاريخ CISA النهائي',
+    kpiNew7: 'أُضيفت آخر 7 أيام',
+    kpiNew7Sub: 'سرعة الإضافات هذا الأسبوع',
+    newBadge: 'جديد',
     kpiVendors: 'بائعين مختلفين',
     kpiVendorsSub: 'عبر منتجات وشركات متعددة',
     updatedLabel: 'كتالوج',
@@ -149,7 +150,7 @@ const I18N = {
     sortDueAsc: 'Closest due date',
     sortEpssDesc: 'Highest exploit likelihood',
     sortVendor: 'Vendor name',
-    filterOverdue: 'Overdue only',
+    filterNew: 'New only (30 days)',
     reset: 'Reset',
     resultSuffix: 'results from the CISA KEV catalog',
     thCve: 'CVE',
@@ -176,8 +177,9 @@ const I18N = {
     kpiNew30Sub: 'Current addition rate',
     kpiRansom: 'Ransomware-linked',
     kpiRansomSub: 'Confirmed use in ransomware campaigns',
-    kpiOverdue: 'Past remediation due date',
-    kpiOverdueSub: 'Behind CISA\u2019s required action date',
+    kpiNew7: 'Added in last 7 days',
+    kpiNew7Sub: 'This week\u2019s addition rate',
+    newBadge: 'New',
     kpiVendors: 'Distinct vendors',
     kpiVendorsSub: 'Across products and companies',
     updatedLabel: 'Catalog',
@@ -241,14 +243,14 @@ const fmtDate = (iso, opts) => {
   if (!iso) return '—';
   const d = new Date(iso + 'T00:00:00Z');
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-EG' : 'en-GB',
+  return new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB',
     opts || { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
 };
 const fmtStamp = (iso) => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-EG' : 'en-GB',
+  return new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB',
     { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -308,7 +310,7 @@ function renderKpis() {
   const total = items.length;
   const last30 = items.filter((v) => daysBetween(v.added, todayISO) <= 30).length;
   const ransom = items.filter((v) => v.ransom).length;
-  const overdue = items.filter((v) => v.overdue).length;
+  const last7 = items.filter((v) => daysBetween(v.added, todayISO) <= 7).length;
   const vendors = new Set(items.map((v) => v.vendor)).size;
 
   const months = monthlyCounts(items, 12).map((m) => m.count);
@@ -321,7 +323,7 @@ function renderKpis() {
     { label: t('kpiTotal'), value: fmtNum(total), sub: t('kpiTotalSub'), accent: 'var(--cyan)', spark: spark(months, 'var(--cyan)') },
     { label: t('kpiNew30'), value: fmtNum(last30), sub: t('kpiNew30Sub'), accent: 'var(--violet)', spark: spark(months, 'var(--violet)') },
     { label: t('kpiRansom'), value: fmtNum(ransom), sub: t('kpiRansomSub'), accent: 'var(--rose)', spark: spark(months.map((v, i) => (i % 2 ? v : v * 0.6)), 'var(--rose)') },
-    { label: t('kpiOverdue'), value: fmtNum(overdue), sub: t('kpiOverdueSub'), accent: 'var(--amber)', spark: spark(months.map((v) => v * 0.5), 'var(--amber)') },
+    { label: t('kpiNew7'), value: fmtNum(last7), sub: t('kpiNew7Sub'), accent: 'var(--amber)', spark: spark(months.map((v, i) => (i % 2 ? v * 0.35 : v)), 'var(--amber)') },
     { label: t('kpiVendors'), value: fmtNum(vendors), sub: t('kpiVendorsSub'), accent: 'var(--emerald)', spark: spark(months.map((v, i) => (i % 3 ? v * 0.4 : v)), 'var(--emerald)') }
   ];
 
@@ -425,7 +427,7 @@ function renderRansom(items) {
   const pct = Math.round((known / total) * 100);
   const R = 54, C = 2 * Math.PI * R;
   const dash = (pct / 100) * C;
-  $('#chartRansom').innerHTML = `<svg viewBox="0 0 150 150" role="img" style="max-width:180px">
+  $('#chartRansom').innerHTML = `<svg viewBox="0 0 150 150" dir="ltr" role="img" style="max-width:180px">
     <circle cx="75" cy="75" r="${R}" fill="none" stroke="rgba(148,163,184,.16)" stroke-width="13"/>
     <circle cx="75" cy="75" r="${R}" fill="none" stroke="url(#rGrad)" stroke-width="13" stroke-linecap="round"
       stroke-dasharray="${dash.toFixed(1)} ${(C - dash).toFixed(1)}" transform="rotate(-90 75 75)"/>
@@ -484,7 +486,7 @@ function applyFilters() {
     if (f.ransom === 'no' && v.ransom) return false;
     if (f.year && !v.added.startsWith(f.year)) return false;
     if (f.vendor && v.vendor !== f.vendor) return false;
-    if (f.overdue && !v.overdue) return false;
+    if (f.newOnly && daysBetween(v.added, todayISO) > 30) return false;
     if (q) {
       const hay = `${v.cve} ${v.vendor} ${v.product} ${v.name} ${v.desc}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -533,8 +535,8 @@ function rowHtml(v) {
     <span class="row-side">
       <span class="row-date">${esc(v.added)}</span>
       <span class="badges">
+        ${daysBetween(v.added, todayISO) <= 30 ? `<span class="badge new">${esc(t('newBadge'))}</span>` : ''}
         ${v.ransom ? `<span class="badge ransom">${esc(t('ransomKnown'))}</span>` : ''}
-        ${dueBadge(v)}
         ${epssBadge(v.cve)}
       </span>
     </span>
@@ -613,6 +615,7 @@ function drawerBody(v) {
       <div class="dcell"><span>${esc(t('ransomLabel'))}</span><strong>${v.ransom ? esc(t('ransomKnown')) : '—'}</strong></div>
       <div class="dcell"><span>${esc(t('cweLabel'))}</span><strong>${esc((v.cwes || []).join(', ') || '—')}</strong></div>
     </div>
+    <p style="margin-top:8px">${dueBadge(v)}</p>
     <div class="dsec" id="epssSection" style="margin-top:14px">
       <h3>${esc(t('epssLabel'))}</h3>
       <div id="epssBox"><span class="loading"><span class="spinner"></span>${esc(t('loading'))}</span></div>
@@ -742,7 +745,7 @@ function applyI18n() {
   buildFilterOptions();
   $('#ransomSelect').value = state.filters.ransom;
   $('#sortSelect').value = state.filters.sort;
-  $('#overdueToggle').checked = state.filters.overdue;
+  $('#overdueToggle').checked = state.filters.newOnly;
   $('#searchInput').value = state.filters.q;
 }
 
@@ -775,7 +778,7 @@ function bindEmptyReset() {
 }
 
 function resetFilters() {
-  state.filters = { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', overdue: false };
+  state.filters = { q: '', ransom: '', year: '', vendor: '', sort: 'added-desc', newOnly: false };
   $('#searchInput').value = '';
   $('#ransomSelect').value = '';
   $('#yearSelect').value = '';
@@ -800,7 +803,7 @@ function wire() {
   $('#yearSelect').addEventListener('change', (e) => { state.filters.year = e.target.value; applyFilters(); });
   $('#vendorSelect').addEventListener('change', (e) => { state.filters.vendor = e.target.value; applyFilters(); });
   $('#sortSelect').addEventListener('change', (e) => { state.filters.sort = e.target.value; applyFilters(); });
-  $('#overdueToggle').addEventListener('change', (e) => { state.filters.overdue = e.target.checked; applyFilters(); });
+  $('#overdueToggle').addEventListener('change', (e) => { state.filters.newOnly = e.target.checked; applyFilters(); });
   $('#resetBtn').addEventListener('click', resetFilters);
   bindEmptyReset();
   $('#moreBtn').addEventListener('click', () => { state.page++; renderList(); });
