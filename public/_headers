@@ -6,7 +6,7 @@
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 
 /assets/*
-  Cache-Control: public, max-age=3600, s-maxage=86400
+  Cache-Control: public, max-age=300, s-maxage=86400
 
 /api/*
   Cache-Control: public, max-age=1800, s-maxage=21600
