@@ -239,6 +239,7 @@ select{appearance:none;background:var(--panel) url("data:image/svg+xml,%3Csvg xm
   select{flex:0 1 auto}
 }
 @media (min-width:900px){
+  .thead .th-risk{grid-column:5/-1}
   .hero{padding-block:56px 26px}
   .kpis{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
   .charts{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
